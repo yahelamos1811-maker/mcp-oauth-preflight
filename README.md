@@ -41,3 +41,7 @@ The profile is scoped to advertised authorization-code support and S256 for comm
 Issues with synthetic minimal fixtures and reproducible expected/actual results are welcome. Do not submit private metadata, credentials, or production logs. Changes should include regression tests; avoid new dependencies unless there is a demonstrated need.
 
 Initial release candidate; adoption and production suitability have not been established.
+
+## 30-second reproduction and comparison
+
+Run `python preflight.py examples/demo-mismatch.json` to see a deliberately mismatched callback fail, then run the valid example. See [six-fixture comparison](COMPARISON.md) for the measured behavior versus mcp-doctor and the limits of the comparison.
