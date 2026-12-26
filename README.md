@@ -19,14 +19,16 @@ Input fields:
 - `issuer`: expected selected HTTPS authorization server identifier.
 - `protected_resource_metadata` and `authorization_server_metadata`: the JSON documents from your configured endpoints.
 - Optional `registration_mode`: `preregistered`, `dcr`, `cimd` or `unspecified`. DCR is useful for legacy client interoperability; CIMD support varies.
-- Optional `required_scopes`: expected scope names. Missing advertised scopes are warnings rather than proof of denial.
+- Optional `required_scopes`: scope names required by your intended functionality. Missing advertised scopes are warnings rather than proof of denial.
+- Optional `requested_scopes`: only the scope tokens observed in the client's authorization request, as a JSON array.
+- Optional `granted_scopes`: only the scope tokens independently observed in the actual grant, as a JSON array. Omit if unknown. Do not paste a token response, authorization URL, credentials, or logs.
 - Optional `redirect_uri` and `registered_redirect_uris`: compare the expected callback against your registration's HTTPS callback list.
 
 Run `python preflight.py private-input.json --strict` to fail on warnings as well. Exit codes: 0 = configured checks passed, 1 = findings met the failure threshold, 2 = unreadable/malformed/oversized input or invalid CLI usage. JSON output uses fixed finding codes/messages and does not echo submitted metadata values.
 
 ## What it does not do
 
-This is a configuration lint tool, not a security audit, OAuth client, protocol conformance suite or token validator. It makes **no network requests**, does not perform login, registration, token handling, redirects, or endpoint verification, and does not establish provenance/authenticity of supplied documents. It intentionally targets HTTPS production-style setups, not loopback/native app callback exceptions. It does not prove access control, CORS, Origin, Referrer-Policy, server-side token validation, registered scopes, or end-to-end interoperability. Use the [official MCP Inspector](https://github.com/modelcontextprotocol/inspector) for actual authorized connection testing.
+This is a configuration lint tool, not a security audit, OAuth client, protocol conformance suite or token validator. It makes **no network requests**, does not perform login, registration, token handling, redirects, or endpoint verification, and does not establish provenance/authenticity of supplied documents or scope observations. It intentionally targets HTTPS production-style setups, not loopback/native app callback exceptions. It does not prove access control, CORS, Origin, Referrer-Policy, server-side token validation, registered scopes, or end-to-end interoperability. Use the [official MCP Inspector](https://github.com/modelcontextprotocol/inspector) for actual authorized connection testing.
 
 The profile is scoped to advertised authorization-code support and S256 for common MCP clients, not arbitrary OAuth deployments. Optional discovery capabilities and advertised scope lists may not describe every legitimate deployment.
 
@@ -45,3 +47,25 @@ Initial release candidate; adoption and production suitability have not been est
 ## 30-second reproduction and comparison
 
 Run `python preflight.py examples/demo-mismatch.json` to see a deliberately mismatched callback fail, then run the valid example. See [six-fixture comparison](COMPARISON.md) for the measured behavior versus mcp-doctor and the limits of the comparison.
+
+## Scope migration: why an advertised tool may still be unavailable
+
+Imagine an MCP server adds an edit feature and advertises a new scope. An existing client's OAuth request still lists only read/add scopes, and the grant cannot establish edit access. Discovery metadata alone can look correct.
+
+```sh
+python preflight.py examples/demo-scope-migration.json
+```
+
+This completely synthetic example returns exit status 1 with `REQUEST_SCOPE_GAP` and `GRANT_SCOPE_GAP`. No credentials, user data, live service URLs, or network calls are involved.
+
+The new optional observations separate four different stages:
+
+| Signal | Interpretation |
+| --- | --- |
+| Required but not advertised | Warning; verify server policy. |
+| Required but not requested | Error for the intended functionality; inspect the client scope configuration. |
+| Required but not granted | Error for the intended functionality; do not claim the new feature is available. |
+| Requested but not granted | Warning; narrower consent or policy can be intentional. |
+| Granted but not requested | Warning; review explicit defaults and least privilege. |
+
+Scope tokens are case-sensitive and compared as sets. An explicitly empty array represents no observed scopes; omitting a field means unknown. Discovery lists can be absent or incomplete. OAuth permits a token response to omit scope in some cases; this checker does not infer effective scopes from an omitted observation. A passing report does not prove that tools are exposed or that writes are properly authorized. Confirm with authorized end-to-end read-only tests. Never expand permissions automatically to silence a finding.

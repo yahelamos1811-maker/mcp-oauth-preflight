@@ -44,6 +44,14 @@ def strings(value):
     return isinstance(value, list) and all(isinstance(x, str) and x for x in value)
 
 
+def scope_list(value):
+    """RFC 6749 scope tokens, supplied as a list rather than a URL or token."""
+    return strings(value) and all(
+        all(33 <= ord(c) <= 126 and c not in '"\\' for c in token)
+        for token in value
+    )
+
+
 def check(config):
     findings = []
 
@@ -92,14 +100,38 @@ def check(config):
     elif mode == "cimd":
         require(asm.get("client_id_metadata_document_supported") is True, "CIMD_SUPPORT", "Selected CIMD mode requires advertised support.")
     scopes = config.get("required_scopes", [])
-    require(strings(scopes), "SCOPE_INPUT", "Required scopes must be a list of nonempty strings.")
+    require(scope_list(scopes), "SCOPE_INPUT", "Required scopes must be a list of valid OAuth scope tokens.")
+    # Omitted observations are unknown, not empty. Never infer a grant from
+    # discovery metadata, or a denied permission from omitted token scope.
+    requested = config.get("requested_scopes")
+    granted = config.get("granted_scopes")
+    if "requested_scopes" in config:
+        require(scope_list(requested), "REQUEST_SCOPE_FORMAT",
+                "Observed requested scopes must be a list of valid OAuth scope tokens.")
+    if "granted_scopes" in config:
+        require(scope_list(granted), "GRANT_SCOPE_FORMAT",
+                "Observed granted scopes must be a list of valid OAuth scope tokens.")
     for doc, prefix in [(prm, "RESOURCE"), (asm, "AS")]:
         advertised = doc.get("scopes_supported")
         if advertised is not None:
-            require(strings(advertised), prefix + "_SCOPE_FORMAT", "Advertised scopes must be a list of nonempty strings.")
-            if strings(scopes) and strings(advertised):
+            require(scope_list(advertised), prefix + "_SCOPE_FORMAT", "Advertised scopes must be a list of valid OAuth scope tokens.")
+            if scope_list(scopes) and scope_list(advertised):
                 warn(set(scopes).issubset(advertised), prefix + "_SCOPE_GAP",
-                     "Some requested scopes are absent from advertised scopes; confirm actual scope policy.")
+                     "Some required scopes are absent from advertised scopes; confirm actual scope policy.")
+            if scope_list(requested) and scope_list(advertised):
+                warn(set(requested).issubset(advertised), prefix + "_REQUEST_SCOPE_GAP",
+                     "Some observed requested scopes are absent from advertised scopes; confirm actual scope policy.")
+    if scope_list(scopes) and scope_list(requested):
+        require(set(scopes).issubset(requested), "REQUEST_SCOPE_GAP",
+                "Required scopes are missing from the observed authorization request; check client scope configuration.")
+    if scope_list(scopes) and scope_list(granted):
+        require(set(scopes).issubset(granted), "GRANT_SCOPE_GAP",
+                "Required scopes are missing from the observed grant; required functionality is not established.")
+    if scope_list(requested) and scope_list(granted):
+        warn(set(requested).issubset(granted), "GRANT_SCOPE_REDUCED",
+             "The observed grant omits some requested scopes; verify consent and server policy.")
+        warn(set(granted).issubset(requested), "GRANT_SCOPE_EXTRA",
+             "The observed grant includes scopes not in the observed request; review effective privilege and explicit defaults.")
     if "redirect_uri" in config or "registered_redirect_uris" in config:
         redirect = config.get("redirect_uri")
         registered = config.get("registered_redirect_uris")

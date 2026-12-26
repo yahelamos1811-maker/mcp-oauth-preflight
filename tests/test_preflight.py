@@ -90,6 +90,96 @@ class PreflightTests(unittest.TestCase):
         del self.asm["scopes_supported"]
         self.assertEqual(self.codes(), set())
 
+    def expanded_scopes(self):
+        self.config["required_scopes"] = ["read", "edit"]
+        for document in [self.prm, self.asm]:
+            document["scopes_supported"] = ["read", "edit"]
+
+    def test_scope_expansion_request_gap(self):
+        self.expanded_scopes()
+        self.config["requested_scopes"] = ["read"]
+        self.config["granted_scopes"] = ["read"]
+        self.assertEqual(self.codes(), {"REQUEST_SCOPE_GAP", "GRANT_SCOPE_GAP"})
+
+    def test_scope_expansion_pass(self):
+        self.expanded_scopes()
+        self.config["requested_scopes"] = ["edit", "read"]
+        self.config["granted_scopes"] = ["read", "edit"]
+        self.assertEqual(self.codes(), set())
+
+    def test_scope_consent_reduced(self):
+        self.expanded_scopes()
+        self.config["requested_scopes"] = ["read", "edit"]
+        self.config["granted_scopes"] = ["read"]
+        self.assertEqual(self.codes(), {"GRANT_SCOPE_GAP", "GRANT_SCOPE_REDUCED"})
+
+    def test_scope_reduced_optional(self):
+        self.config["requested_scopes"] = ["read", "edit"]
+        self.config["granted_scopes"] = ["read"]
+        self.assertIn("GRANT_SCOPE_REDUCED", self.codes())
+        self.assertNotIn("GRANT_SCOPE_GAP", self.codes())
+
+    def test_scope_unexpected_grant(self):
+        self.config["requested_scopes"] = ["read"]
+        self.config["granted_scopes"] = ["read", "admin"]
+        self.assertEqual(self.codes(), {"GRANT_SCOPE_EXTRA"})
+
+    def test_scope_unadvertised_request(self):
+        self.config["requested_scopes"] = ["read", "edit"]
+        self.assertEqual(self.codes(), {"RESOURCE_REQUEST_SCOPE_GAP", "AS_REQUEST_SCOPE_GAP"})
+
+    def test_scope_expansion_omitted_observations(self):
+        self.expanded_scopes()
+        self.assertEqual(self.codes(), set())
+        self.config["requested_scopes"] = []
+        self.assertEqual(self.codes(), {"REQUEST_SCOPE_GAP"})
+        self.config["granted_scopes"] = []
+        self.assertEqual(self.codes(), {"REQUEST_SCOPE_GAP", "GRANT_SCOPE_GAP"})
+
+    def test_scope_expansion_grant_without_request(self):
+        self.expanded_scopes()
+        self.config["granted_scopes"] = ["read"]
+        self.assertEqual(self.codes(), {"GRANT_SCOPE_GAP"})
+
+    def test_scope_discovery_unknown(self):
+        del self.prm["scopes_supported"]
+        del self.asm["scopes_supported"]
+        self.config["requested_scopes"] = ["read"]
+        self.config["granted_scopes"] = ["read"]
+        self.assertEqual(self.codes(), set())
+
+    def test_scope_case_sensitive(self):
+        self.config["requested_scopes"] = ["Read"]
+        self.config["granted_scopes"] = ["Read"]
+        self.assertTrue({"REQUEST_SCOPE_GAP", "GRANT_SCOPE_GAP"} <= self.codes())
+
+    def test_scope_invalid_observations(self):
+        for value in [None, "read edit", ["read edit"], ["a\n"], ['a"b'],
+                      ["a\\b"], ["réad"], [""], [1], {}]:
+            with self.subTest(value=value):
+                self.config["requested_scopes"] = value
+                self.config["granted_scopes"] = value
+                self.assertEqual(self.codes(), {"REQUEST_SCOPE_FORMAT", "GRANT_SCOPE_FORMAT"})
+
+    def test_scope_duplicate_tokens_set_semantics(self):
+        self.config["requested_scopes"] = ["read", "read"]
+        self.config["granted_scopes"] = ["read"]
+        self.assertEqual(self.codes(), set())
+
+    def test_scope_synthetic_demo(self):
+        demo = Path("examples/demo-scope-migration.json").read_text()
+        result = self.cli(demo)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual({f["code"] for f in json.loads(result.stdout)["findings"]},
+                         {"REQUEST_SCOPE_GAP", "GRANT_SCOPE_GAP"})
+
+    def test_scope_new_findings_do_not_echo(self):
+        self.config["requested_scopes"] = ["SYNTHETIC-SCOPE-A"]
+        self.config["granted_scopes"] = ["SYNTHETIC-SCOPE-B"]
+        result = self.cli(json.dumps(self.config))
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("SYNTHETIC-SCOPE", result.stdout + result.stderr)
+
     def test_redirect_exact(self):
         self.config["redirect_uri"] += "?x=1"
         self.assertIn("REDIRECT_MISMATCH", self.codes())
