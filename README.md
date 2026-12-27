@@ -46,6 +46,26 @@ Input fields:
 
 Run `python preflight.py private-input.json --strict` to fail on warnings as well. Exit codes: 0 = configured checks passed, 1 = findings met the failure threshold, 2 = unreadable/malformed/oversized input or invalid CLI usage. JSON output uses fixed finding codes/messages and does not echo submitted metadata values.
 
+## Optional live metadata collection (local use only)
+
+The offline checker and GitHub Action remain offline and unchanged. If you administer an MCP service and have permission to retrieve public metadata **at both the resource and issuer domains**, use the separate collector:
+
+```sh
+python discover.py --resource https://resource.example/public/mcp --issuer https://auth.example/tenant --authorized
+```
+
+Replace the example domains with your own authorized HTTPS URLs. The expected issuer must be independently known; the collector never selects an issuer or a network target from an untrusted response. It first requests the path-specific resource metadata (RFC 9728), then the origin-root fallback if the first URL returns 404 or 410. It checks the exact resource and verifies that the expected issuer is actually advertised before retrieving that issuer's metadata. It tries RFC 8414 and the two applicable OpenID Connect discovery paths in the documented order, falling back only on 404/410. A successful retrieval is checked with the same existing metadata rules (including PKCE and optional registration mode). A conflicting or invalid document is not silently skipped.
+
+If a client already received a `WWW-Authenticate` challenge, you may independently copy **only** its non-secret `resource_metadata` URL (not the whole header or any token) and pass it via `--resource-metadata-url`. It is explicitly supplied and must be on the same HTTPS origin as the expected resource but cannot be the protected resource URL itself. This is a convenience for testing a known pointer; the collector does not make a request to the protected MCP endpoint, parse challenges, validate any authenticated response, or establish that a real client received a 401.
+
+Optional flags: repeat `--required-scope journal:edit` for expected scope names; `--registration-mode preregistered|dcr|cimd`; `--strict` to treat warnings as failures. Requested/granted scopes are never inferred; for actual independent non-secret observations continue using the original offline JSON workflow.
+
+Output includes fixed path labels and status observations, not fetched URL values, document content, headers or response bodies. Exit 0 = observed metadata checks passed, 1 = a metadata finding (or strict warning) failed the check, 2 = discovery could not be completed, including input validation, missing metadata, rejected redirects, transport failure or timeout. `METADATA_NOT_FOUND` is not proof that authorization is unsupported; a service may publish the URL only in a challenge. `RESOURCE_MISMATCH`, `ISSUER_NOT_ADVERTISED` and `ISSUER_MISMATCH` mean identifiers did not agree. `TOTAL_TIMEOUT` means the 24-second process watchdog elapsed. Other fixed discovery codes distinguish URL/DNS safety, response format/size, authorization and transport failures.
+
+Security boundaries: intended only as a local command on services for which you are authorized, not a network-facing or multi-tenant scanning service. No credentials, cookies, proxy use, authorization flows, token handling, POST, client registration, callbacks, endpoint probing or redirect following. The collector accepts ASCII HTTPS DNS hostnames on port 443, simple paths, no literal IPs, query, fragment, userinfo, encoded path or dot segments. Each metadata request rejects non-global/special-address and mixed DNS answers, pins its connection to a checked public address, verifies TLS for the original hostname, uses a 4-second socket timeout, reads at most 1,000,001 bytes, and has an overall 24-second worker watchdog. It does not validate routing inside TLS or all network boundaries; use normal egress restrictions. It intentionally refuses unsupported URLs, HTTP redirects, non-JSON responses and compression. Use the offline option when this limited profile cannot retrieve your metadata.
+
+A PASS is not evidence of OAuth completion, authorization to tools, callback correctness, granted scope, browser behavior, security, or a working connection. No real service was targeted by the regression tests.
+
 ## Check on every configuration change in GitHub Actions
 
 For a public repository, a standard GitHub-hosted runner is free. Keep actual credentials and private metadata out of your repository and workflows; commit a **synthetic or public** test fixture only. The checker does not fetch metadata or contact any service.
@@ -79,7 +99,7 @@ Use `examples/valid.json` as the schema. The action propagates the checker's exa
 
 ## What it does not do
 
-This is a configuration lint tool, not a security audit, OAuth client, protocol conformance suite or token validator. It makes **no network requests**, does not perform login, registration, token handling, redirects, or endpoint verification, and does not establish provenance/authenticity of supplied documents or scope observations. It intentionally targets HTTPS production-style setups, not loopback/native app callback exceptions. It does not prove access control, CORS, Origin, Referrer-Policy, server-side token validation, registered scopes, or end-to-end interoperability. Use the [official MCP Inspector](https://github.com/modelcontextprotocol/inspector) for actual authorized connection testing.
+This is a configuration lint tool, not a security audit, OAuth client, protocol conformance suite or token validator. The original checker makes **no network requests**; the separate opt-in collector only retrieves the explicitly authorized metadata URLs. Neither performs login, registration, token handling, redirects or protected endpoint verification, or establishes actual scope grants. It intentionally targets HTTPS production-style setups, not loopback/native app callback exceptions. It does not prove access control, CORS, Origin, Referrer-Policy, server-side token validation, registered scopes, or end-to-end interoperability. Use the [official MCP Inspector](https://github.com/modelcontextprotocol/inspector) for actual authorized connection testing.
 
 The profile is scoped to advertised authorization-code support and S256 for common MCP clients, not arbitrary OAuth deployments. Optional discovery capabilities and advertised scope lists may not describe every legitimate deployment.
 
