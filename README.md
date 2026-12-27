@@ -2,9 +2,29 @@
 
 A tiny offline, zero-dependency Python checker for HTTPS-based remote Model Context Protocol (MCP) OAuth discovery configuration. It can catch a mismatched resource/issuer, absent PKCE capability, unsuitable registration metadata, or mismatched callback before starting an OAuth flow.
 
-## Quick start
+## Try the tool in 30 seconds
 
-Requires Python 3.10+:
+Requires Python 3.10+ and a local checkout. Nothing to install beyond Python:
+
+```sh
+git clone https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git
+cd mcp-oauth-preflight
+python demo.py
+```
+
+Expected output:
+
+```text
+Valid configuration: PASS (exit 0)
+Missing edit scope: FAIL (exit 1)
+  GRANT_SCOPE_GAP
+  REQUEST_SCOPE_GAP
+Both synthetic checks behaved as expected. No network, account or credentials needed.
+```
+
+The negative case is **intentionally** rejected. The demo itself exits 0 only if both fixtures behave as expected. It does not test a live service.
+
+## Quick start for your own metadata
 
 ```sh
 python preflight.py examples/valid.json
@@ -25,6 +45,37 @@ Input fields:
 - Optional `redirect_uri` and `registered_redirect_uris`: compare the expected callback against your registration's HTTPS callback list.
 
 Run `python preflight.py private-input.json --strict` to fail on warnings as well. Exit codes: 0 = configured checks passed, 1 = findings met the failure threshold, 2 = unreadable/malformed/oversized input or invalid CLI usage. JSON output uses fixed finding codes/messages and does not echo submitted metadata values.
+
+## Check on every configuration change in GitHub Actions
+
+For a public repository, a standard GitHub-hosted runner is free. Keep actual credentials and private metadata out of your repository and workflows; commit a **synthetic or public** test fixture only. The checker does not fetch metadata or contact any service.
+
+After checking out a repository containing `mcp-preflight.json`, a workflow can use the composite action in this repository. Replace `FULL_COMMIT_SHA` with the exact reviewed commit SHA from this repository; GitHub recommends pinning third-party actions to full commit SHAs.
+
+```yaml
+name: MCP OAuth configuration check
+on:
+  push:
+    paths: ['mcp-preflight.json', '.github/workflows/mcp-preflight.yml']
+  pull_request:
+    paths: ['mcp-preflight.json', '.github/workflows/mcp-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: yahelamos1811-maker/mcp-oauth-preflight@FULL_COMMIT_SHA
+        with:
+          config: mcp-preflight.json
+```
+
+Use `examples/valid.json` as the schema. The action propagates the checker's exact exit status; a failing finding blocks that job. Our own [workflow](.github/workflows/preflight.yml) also runs the regression tests and confirms that the intentionally broken fixture fails. A green check validates only the supplied configuration and observed scopes, not real OAuth behavior or server authorization.
 
 ## What it does not do
 

@@ -1,0 +1,29 @@
+name: MCP OAuth Preflight
+description: Offline lint for synthetic or public MCP OAuth metadata and scope observations
+inputs:
+  config:
+    description: Repository-relative path to a public or synthetic metadata JSON file
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check MCP configuration
+      shell: bash
+      env:
+        PREFLIGHT_CONFIG: ${{ inputs.config }}
+      run: |
+        python - <<'PY'
+        import os
+        from pathlib import Path
+        import subprocess
+        import sys
+
+        workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+        supplied = Path(os.environ["PREFLIGHT_CONFIG"])
+        resolved = (workspace / supplied).resolve()
+        if supplied.is_absolute() or not resolved.is_relative_to(workspace) or resolved.suffix.lower() != ".json" or not resolved.is_file():
+            print("Config must be a repository-relative JSON file.")
+            sys.exit(2)
+        checker = Path(os.environ["GITHUB_ACTION_PATH"]) / "preflight.py"
+        sys.exit(subprocess.run([sys.executable, str(checker), str(resolved)], check=False).returncode)
+        PY

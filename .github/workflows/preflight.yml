@@ -1,0 +1,35 @@
+name: MCP OAuth Preflight
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-checks:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Synthetic demo (including expected failures)
+        run: python demo.py
+      - name: Composite action positive case
+        uses: ./
+        with:
+          config: examples/valid.json
+      - name: Composite action negative case
+        id: negative
+        continue-on-error: true
+        uses: ./
+        with:
+          config: examples/demo-scope-migration.json
+      - name: Confirm expected rejection
+        if: ${{ steps.negative.outcome != 'failure' }}
+        run: exit 1
