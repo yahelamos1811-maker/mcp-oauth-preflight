@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77", "wheel>=0.41"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-oauth-preflight"
+version = "0.1.0"
+description = "Offline MCP OAuth metadata checks and optional authorized HTTPS discovery"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Environment :: Console",
+]
+
+[project.urls]
+Homepage = "https://github.com/yahelamos1811-maker/mcp-oauth-preflight"
+Issues = "https://github.com/yahelamos1811-maker/mcp-oauth-preflight/issues"
+
+[project.scripts]
+mcp-oauth-preflight = "mcp_oauth_preflight.preflight:main"
+mcp-oauth-preflight-demo = "mcp_oauth_preflight.demo:main"
+mcp-oauth-discover = "mcp_oauth_preflight.discover:main"
+
+[tool.setuptools]
+packages = ["mcp_oauth_preflight"]
+package-dir = {mcp_oauth_preflight = "."}
+include-package-data = false
+
+[tool.setuptools.package-data]
+mcp_oauth_preflight = ["examples/*.json"]

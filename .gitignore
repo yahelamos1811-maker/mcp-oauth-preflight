@@ -4,3 +4,9 @@ __pycache__/
 .env.*
 private-input.json
 private-*.json
+
+# Local Python packaging and isolated environments
+build/
+dist/
+*.egg-info/
+.venv/

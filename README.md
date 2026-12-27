@@ -2,6 +2,32 @@
 
 A tiny offline, zero-dependency Python checker for HTTPS-based remote Model Context Protocol (MCP) OAuth discovery configuration. It can catch a mismatched resource/issuer, absent PKCE capability, unsuitable registration metadata, or mismatched callback before starting an OAuth flow.
 
+## Install the versioned command-line tools
+
+Python 3.10+ is required. Install the tagged GitHub release into your own virtual environment (Git and a Python build environment are needed for this source-install route):
+
+```sh
+python -m pip install "git+https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git@v0.1.0"
+mcp-oauth-preflight-demo
+```
+
+Version `0.1.0` uses no runtime dependencies. The source installation may download Python build tools, but running the offline commands requires no network access. A built wheel can also be installed locally with `python -m pip install --no-index --no-deps ./mcp_oauth_preflight-0.1.0-py3-none-any.whl`. The package is not advertised as published on PyPI; do not use a bare package-index name to install it.
+
+Installed commands:
+
+- `mcp-oauth-preflight private-input.json [--strict]`: the original offline checker and exit codes.
+- `mcp-oauth-preflight-demo`: runs the two bundled synthetic fixtures locally.
+- `mcp-oauth-discover --resource https://resource.example/public/mcp --issuer https://auth.example/tenant --authorized`: optional discovery, only on explicitly authorized services; never supply tokens or credentials.
+
+The checkout-based commands and GitHub Action below remain supported. The bundled demo is synthetic, not proof of a live connection.
+
+To build and verify a wheel without fetching dependencies when compatible setuptools and wheel are already installed:
+
+```sh
+python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
+python tests/verify_wheel.py dist/mcp_oauth_preflight-0.1.0-py3-none-any.whl
+```
+
 ## Try the tool in 30 seconds
 
 Requires Python 3.10+ and a local checkout. Nothing to install beyond Python:

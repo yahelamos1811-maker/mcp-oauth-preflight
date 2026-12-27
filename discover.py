@@ -16,7 +16,10 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from preflight import MAX_BYTES, check, scope_list, unique_object
+if __package__:
+    from .preflight import MAX_BYTES, check, scope_list, unique_object
+else:
+    from preflight import MAX_BYTES, check, scope_list, unique_object
 
 IO_TIMEOUT = 4
 TOTAL_TIMEOUT = 24
