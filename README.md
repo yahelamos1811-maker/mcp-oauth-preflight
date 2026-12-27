@@ -50,7 +50,7 @@ Run `python preflight.py private-input.json --strict` to fail on warnings as wel
 
 For a public repository, a standard GitHub-hosted runner is free. Keep actual credentials and private metadata out of your repository and workflows; commit a **synthetic or public** test fixture only. The checker does not fetch metadata or contact any service.
 
-After checking out a repository containing `mcp-preflight.json`, a workflow can use the composite action in this repository. Replace `FULL_COMMIT_SHA` with the exact reviewed commit SHA from this repository; GitHub recommends pinning third-party actions to full commit SHAs.
+After checking out a repository containing `mcp-preflight.json`, a workflow can use the composite action in this repository. The example pins the reviewed implementation commit; GitHub recommends pinning third-party actions to full commit SHAs.
 
 ```yaml
 name: MCP OAuth configuration check
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: yahelamos1811-maker/mcp-oauth-preflight@FULL_COMMIT_SHA
+      - uses: yahelamos1811-maker/mcp-oauth-preflight@5bd8a83610c51512af8add996cd76cb4f595ad7e
         with:
           config: mcp-preflight.json
 ```
