@@ -52,6 +52,203 @@ def scope_list(value):
     )
 
 
+# Only explicitly reduced observations are accepted. A real header, response
+# body, token, error_description, URI or arbitrary log is not an input format.
+def http_findings(observation):
+    findings = []
+
+    def add(level, code, message):
+        findings.append({"level": level, "code": code, "message": message})
+
+    fields = {"status", "authorization_sent", "www_authenticate",
+              "token_expired", "refresh_available", "refresh_outcome"}
+    challenge_fields = {"bearer", "error", "resource_metadata_present"}
+    if (not isinstance(observation, dict) or set(observation) - fields
+            or type(observation.get("status")) is not int
+            or not 100 <= observation["status"] <= 599
+            or any(type(observation[key]) is not bool
+                   for key in ("authorization_sent", "token_expired", "refresh_available")
+                   if key in observation)
+            or ("refresh_outcome" in observation
+                and observation["refresh_outcome"] not in ("not_attempted", "succeeded", "failed"))):
+        add("error", "HTTP_OBSERVATION_FORMAT", "Use only documented non-secret HTTP status, boolean and enum observations.")
+        return findings
+    challenge = observation.get("www_authenticate", {})
+    if (not isinstance(challenge, dict) or set(challenge) - challenge_fields
+            or any(type(challenge[key]) is not bool
+                   for key in ("bearer", "resource_metadata_present") if key in challenge)
+            or ("error" in challenge and (challenge.get("bearer") is not True
+                or challenge["error"] not in ("invalid_request", "invalid_token", "insufficient_scope", "other")))
+            or (challenge.get("resource_metadata_present") is True and challenge.get("bearer") is not True)):
+        add("error", "HTTP_OBSERVATION_FORMAT", "Use only reduced Bearer challenge fields; do not supply raw headers.")
+        return findings
+
+    status = observation["status"]
+    sent = observation.get("authorization_sent")
+    error = challenge.get("error")
+    # The observations must describe one response and its associated recovery
+    # context. Contradictory data is not evidence of a particular OAuth failure.
+    refresh_attempt_recorded = observation.get("refresh_outcome") in ("succeeded", "failed")
+    if ((sent is False and (observation.get("token_expired") is True
+                           or refresh_attempt_recorded or error == "invalid_token"))
+            or (observation.get("refresh_available") is False and refresh_attempt_recorded)
+            or (200 <= status < 300 and error is not None)):
+        add("error", "HTTP_OBSERVATION_CONFLICT",
+            "Reported HTTP/authentication/refresh observations conflict; no diagnosis can be established.")
+        return findings
+    if status == 401:
+        if challenge.get("bearer") is False:
+            add("error", "HTTP_401_BEARER_MISSING", "The reported 401 had no Bearer challenge.")
+        if sent is True:
+            add("error", "HTTP_401_AUTH_REJECTED", "The reported request sent authorization but received 401.")
+        if error == "invalid_token":
+            add("error", "BEARER_INVALID_TOKEN", "The reported Bearer error is invalid_token; expiry is only one possible cause.")
+        elif error == "insufficient_scope":
+            add("warning", "BEARER_SCOPE_STATUS_MISMATCH", "The reported insufficient_scope challenge used 401 rather than the expected 403.")
+    elif status == 403:
+        if error == "insufficient_scope":
+            add("error", "HTTP_403_SCOPE_REJECTED", "The reported 403 challenge identifies insufficient_scope.")
+        else:
+            add("error", "HTTP_403_FORBIDDEN", "The reported request was forbidden; the precise policy reason is not established.")
+    elif status == 400 and error == "invalid_request":
+        add("error", "HTTP_400_INVALID_REQUEST", "The reported challenge identifies invalid_request.")
+
+    # These are independent observations, not inferred from an invalid_token error.
+    if status == 401 and sent is True and observation.get("token_expired") is True:
+        if observation.get("refresh_available") is False:
+            add("error", "TOKEN_EXPIRED_NO_REFRESH", "Expiry and no refresh capability were reported for the rejected request.")
+        elif observation.get("refresh_outcome") == "failed":
+            add("error", "TOKEN_EXPIRED_REFRESH_FAILED", "Expiry and a failed refresh were reported for the rejected request.")
+        elif observation.get("refresh_outcome") == "not_attempted":
+            add("warning", "TOKEN_EXPIRED_REFRESH_NOT_ATTEMPTED", "Expiry was reported; refresh had not been attempted.")
+    return findings
+
+
+# Messages are fixed and do not interpolate input values, including scope names.
+REMEDIATION = {
+    "RESOURCE_MISMATCH": "Compare canonical MCP resource identifiers exactly, including the path.",
+    "ISSUER_MISMATCH": "Check the independently expected issuer and the exact issuer in authorization server metadata.",
+    "ISSUER_NOT_ADVERTISED": "Check resource metadata for the independently expected issuer; do not select an unknown issuer.",
+    "PKCE_S256": "Verify that the authorization server supports and advertises S256.",
+    "DCR_ENDPOINT": "Check DCR registration metadata or use an intentionally pre-registered client.",
+    "CIMD_SUPPORT": "Verify advertised Client ID Metadata Document support for the selected mode.",
+    "REDIRECT_MISMATCH": "Compare the client callback and allowed callbacks character-for-character.",
+    "REQUEST_SCOPE_GAP": "Update only necessary client scope configuration; explicitly re-authorize or reconnect, then inspect the new request.",
+    "GRANT_SCOPE_GAP": "Verify consent and policy; if authorized, re-authorize or reconnect for only necessary scopes and verify the new grant.",
+    "GRANT_SCOPE_REDUCED": "Confirm that the narrower grant is intended; do not assume every requested scope was approved.",
+    "GRANT_SCOPE_EXTRA": "Review explicit defaults and remove unnecessary permissions where appropriate.",
+    **{code: "Check documented scope policy; an absent advertisement does not establish denial."
+       for code in ("RESOURCE_SCOPE_GAP", "AS_SCOPE_GAP", "RESOURCE_REQUEST_SCOPE_GAP", "AS_REQUEST_SCOPE_GAP")},
+    "HTTP_401_BEARER_MISSING": "Inspect the resource server authentication challenge and metadata discovery path.",
+    "HTTP_401_AUTH_REJECTED": "Inspect issuer, audience, expiry and refresh behavior locally; re-authorize through the client if needed.",
+    "BEARER_INVALID_TOKEN": "Check locally whether expiry, revocation, audience or another token validation problem explains the rejection; do not share the token.",
+    "BEARER_SCOPE_STATUS_MISMATCH": "Check the server's RFC 6750 status and scope challenge handling.",
+    "HTTP_403_SCOPE_REJECTED": "Inspect the challenged scopes and intended operation; request only necessary permissions with user consent.",
+    "HTTP_403_FORBIDDEN": "Inspect resource policy and permission handling; do not assume a missing scope or retry blindly.",
+    "HTTP_400_INVALID_REQUEST": "Check the client's authorization request construction without exposing credentials.",
+    "TOKEN_EXPIRED_NO_REFRESH": "Reconnect or re-authorize explicitly; separately check client/server refresh support and policy.",
+    "TOKEN_EXPIRED_REFRESH_FAILED": "Check locally why refresh failed; re-authorize explicitly rather than retrying indefinitely.",
+    "TOKEN_EXPIRED_REFRESH_NOT_ATTEMPTED": "Inspect client refresh handling; use its supported flow rather than sharing credentials.",
+    "HTTP_OBSERVATION_FORMAT": "Reduce the observation to documented safe fields; discard raw headers, URLs and logs.",
+    "HTTP_OBSERVATION_CONFLICT": "Recheck that the reduced observations refer to one response and its recovery context; omit any facts that are not independently known.",
+}
+
+
+def evidence_state(status, reason):
+    return {"status": status, "reason": reason}
+
+
+def report(config, findings, *, strict=False, metadata_complete=True):
+    """Add evidence without changing the legacy status/findings contract."""
+    config = config if isinstance(config, dict) else {}
+    scope_codes = {"SCOPE_INPUT", "REQUEST_SCOPE_FORMAT", "GRANT_SCOPE_FORMAT",
+                   "REQUEST_SCOPE_GAP", "GRANT_SCOPE_GAP", "GRANT_SCOPE_REDUCED", "GRANT_SCOPE_EXTRA"}
+    runtime_codes = {f["code"] for f in http_findings(config["http_observation"])} if "http_observation" in config else set()
+    metadata_error = any(f["level"] == "error" and f["code"] not in scope_codes | runtime_codes
+                         for f in findings)
+    metadata = evidence_state("FAIL", "METADATA_CHECK_FAILED") if metadata_error else (
+        evidence_state("PASS", "SUPPLIED_METADATA_CHECKED") if metadata_complete else
+        evidence_state("UNVERIFIED", "METADATA_NOT_FULLY_CHECKED"))
+    required = config.get("required_scopes", [])
+
+    def scopes(field, error_prefix):
+        if field not in config:
+            return evidence_state("UNVERIFIED", "OBSERVATION_MISSING")
+        value = config[field]
+        if not scope_list(value):
+            return evidence_state("FAIL", "OBSERVATION_INVALID")
+        if not scope_list(required) or not required:
+            return evidence_state("UNVERIFIED", "REQUIRED_SCOPES_UNSPECIFIED")
+        if not set(required).issubset(value):
+            return evidence_state("FAIL", error_prefix + "_SCOPE_GAP")
+        return evidence_state("PASS", "REQUIRED_SCOPES_PRESENT_IN_SUPPLIED_OBSERVATION")
+
+    def advertised(field):
+        doc = config.get(field)
+        if not isinstance(doc, dict) or doc.get("scopes_supported") is None:
+            return evidence_state("UNVERIFIED", "ADVERTISEMENT_MISSING")
+        value = doc["scopes_supported"]
+        if not scope_list(value):
+            return evidence_state("FAIL", "ADVERTISEMENT_INVALID")
+        if not scope_list(required) or not required:
+            return evidence_state("UNVERIFIED", "REQUIRED_SCOPES_UNSPECIFIED")
+        if not set(required).issubset(value):
+            return evidence_state("UNVERIFIED", "ADVERTISEMENT_GAP_NOT_PROOF_OF_DENIAL")
+        return evidence_state("PASS", "REQUIRED_SCOPES_ADVERTISED_NOT_GRANTED")
+
+    runtime = evidence_state("UNVERIFIED", "HTTP_OBSERVATION_MISSING")
+    if "http_observation" in config:
+        obs = config["http_observation"]
+        errors = [f for f in findings if f["code"] in runtime_codes and f["level"] == "error"]
+        if errors:
+            runtime = evidence_state("FAIL", errors[0]["code"])
+        elif (obs["status"] == 401 and obs.get("authorization_sent") is False
+              and obs.get("www_authenticate", {}).get("bearer") is True
+              and "error" not in obs.get("www_authenticate", {})):
+            runtime = evidence_state("PASS", "EXPECTED_UNAUTHENTICATED_BEARER_CHALLENGE_ONLY")
+        else:
+            runtime = evidence_state("UNVERIFIED", "OBSERVATION_NOT_PROOF_OF_AUTHORIZED_OPERATION")
+    recommendations = [{"code": f["code"], "action": REMEDIATION.get(
+        f["code"], "Review the reported check against the expected configuration before proceeding.")}
+        for f in findings]
+    if "granted_scopes" not in config:
+        recommendations.append({"code": "GRANT_UNVERIFIED",
+            "action": "Supply only independently observed granted scope names, or leave the grant unverified."})
+    if any(advertised(field)["reason"] == "ADVERTISEMENT_MISSING"
+           for field in ("protected_resource_metadata", "authorization_server_metadata")) and metadata_complete:
+        recommendations.append({"code": "ADVERTISEMENT_UNVERIFIED",
+            "action": "Scope advertisement is missing in at least one document; verify the actual scope policy independently."})
+    if runtime["status"] == "UNVERIFIED" and "http_observation" in config:
+        recommendations.append({"code": "HTTP_UNVERIFIED",
+            "action": "Confirm the context of the reported HTTP response in an authorized read-only test."})
+    blocked = any(f["level"] == "error" or strict for f in findings)
+    return {
+        "status": "fail" if blocked else "pass", "findings": findings,
+        "evidence": {
+            "metadata": metadata,
+            "resource_scope_advertisement": advertised("protected_resource_metadata"),
+            "authorization_server_scope_advertisement": advertised("authorization_server_metadata"),
+            "requested_scopes": scopes("requested_scopes", "REQUEST"),
+            "granted_scopes": scopes("granted_scopes", "GRANT"),
+            "http_observation": runtime,
+            "oauth_end_to_end": evidence_state("UNVERIFIED", "NO_OAUTH_FLOW_OR_TOOL_ACCESS_TEST_PERFORMED"),
+        },
+        "recommendations": recommendations,
+    }
+
+
+def print_report(data, output_format):
+    if output_format == "json":
+        print(json.dumps(data, indent=2))
+        return
+    print("Configured checks: " + data["status"].upper())
+    for name, state in data.get("evidence", {}).items():
+        print(f"{name}: {state['status']} ({state['reason']})")
+    for finding in data["findings"]:
+        print(f"{finding.get('level', 'error').upper()} {finding['code']}: {finding['message']}")
+    for item in data.get("recommendations", []):
+        print(f"Next step [{item['code']}]: {item['action']}")
+
 def check(config):
     findings = []
 
@@ -66,6 +263,8 @@ def check(config):
     if not isinstance(config, dict):
         require(False, "INPUT_OBJECT", "Input must be a JSON object.")
         return findings
+    if "http_observation" in config:
+        findings.extend(http_findings(config["http_observation"]))
     resource = config.get("resource")
     issuer = config.get("issuer")
     prm = config.get("protected_resource_metadata")
@@ -144,17 +343,19 @@ def check(config):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", help="Path to a JSON file containing public metadata only")
+    parser.add_argument("config", help="Path to JSON with public metadata and optional redacted scope/HTTP observations; no credentials or raw headers")
     parser.add_argument("--strict", action="store_true", help="Fail on warnings too")
+    parser.add_argument("--format", choices=("json", "text"), default="json", help="Report format; JSON is the default")
     args = parser.parse_args(argv)
     try:
-        findings = check(load(args.config))
+        config = load(args.config)
+        findings = check(config)
     except (OSError, ValueError, TypeError, RecursionError):
-        print(json.dumps({"status": "invalid_input", "findings": [{"code": "INPUT", "message": "Cannot read bounded, valid JSON."}]}))
+        print_report({"status": "invalid_input", "findings": [{"code": "INPUT", "message": "Cannot read bounded, valid JSON."}]}, args.format)
         return 2
-    blocked = any(x["level"] == "error" or args.strict for x in findings)
-    print(json.dumps({"status": "fail" if blocked else "pass", "findings": findings}, indent=2))
-    return int(blocked)
+    data = report(config, findings, strict=args.strict)
+    print_report(data, args.format)
+    return int(data["status"] == "fail")
 
 
 if __name__ == "__main__":

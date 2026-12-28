@@ -11,7 +11,7 @@ import venv
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 
 def require(condition, message):
@@ -73,7 +73,7 @@ def main():
             "import importlib.metadata as md, importlib.util as u, mcp_oauth_preflight as m, sys; "
             "from pathlib import Path; "
             "assert Path(m.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); "
-            "assert md.version('mcp-oauth-preflight') == '0.1.0'; "
+            f"assert md.version('mcp-oauth-preflight') == {VERSION!r}; "
             "assert u.find_spec('preflight') is None and u.find_spec('discover') is None"])
         require(module_check.returncode == 0, "wheel namespace/import check failed")
         print("Fresh venv installation and namespace: PASS")

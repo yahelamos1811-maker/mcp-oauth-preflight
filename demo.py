@@ -29,6 +29,8 @@ def main():
             print(f"{name}: unexpected result (exit {result.returncode}, codes {sorted(codes)})")
             return 1
         print(f"{name}: {actual_status.upper()} (exit {result.returncode})")
+        print("  Granted scope evidence: " + report["evidence"]["granted_scopes"]["status"])
+        print("  End-to-end OAuth: " + report["evidence"]["oauth_end_to_end"]["status"])
         for code in sorted(codes):
             print(f"  {code}")
     print("Both synthetic checks behaved as expected. No network, account or credentials needed.")
