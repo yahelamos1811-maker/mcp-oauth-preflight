@@ -4,14 +4,14 @@ A tiny offline, zero-dependency Python checker for HTTPS-based remote Model Cont
 
 ## Install the versioned command-line tools
 
-Python 3.10+ is required. Install the tagged GitHub release into your own virtual environment (Git and a Python build environment are needed for this source-install route):
+Python 3.10+ is required. Install a tagged GitHub release into your own virtual environment (Git and a Python build environment are needed for this source-install route). The following command installs version 0.1.1 once its tag is published:
 
 ```sh
-python -m pip install "git+https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git@v0.1.0"
+python -m pip install "git+https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git@v0.1.1"
 mcp-oauth-preflight-demo
 ```
 
-Version `0.1.0` uses no runtime dependencies. The source installation may download Python build tools, but running the offline commands requires no network access. A built wheel can also be installed locally with `python -m pip install --no-index --no-deps ./mcp_oauth_preflight-0.1.0-py3-none-any.whl`. The package is not advertised as published on PyPI; do not use a bare package-index name to install it.
+Version `0.1.1` uses no runtime dependencies. The source installation may download Python build tools, but running the offline commands requires no network access. A built wheel can also be installed locally with `python -m pip install --no-index --no-deps ./mcp_oauth_preflight-0.1.1-py3-none-any.whl`. The package is not advertised as published on PyPI; do not use a bare package-index name to install it.
 
 Installed commands:
 
@@ -25,7 +25,7 @@ To build and verify a wheel without fetching dependencies when compatible setupt
 
 ```sh
 python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
-python tests/verify_wheel.py dist/mcp_oauth_preflight-0.1.0-py3-none-any.whl
+python tests/verify_wheel.py dist/mcp_oauth_preflight-0.1.1-py3-none-any.whl
 ```
 
 ## Try the tool in 30 seconds
@@ -42,7 +42,11 @@ Expected output:
 
 ```text
 Valid configuration: PASS (exit 0)
+  Granted scope evidence: UNVERIFIED
+  End-to-end OAuth: UNVERIFIED
 Missing edit scope: FAIL (exit 1)
+  Granted scope evidence: FAIL
+  End-to-end OAuth: UNVERIFIED
   GRANT_SCOPE_GAP
   REQUEST_SCOPE_GAP
 Both synthetic checks behaved as expected. No network, account or credentials needed.
@@ -70,11 +74,49 @@ Input fields:
 - Optional `granted_scopes`: only the scope tokens independently observed in the actual grant, as a JSON array. Omit if unknown. Do not paste a token response, authorization URL, credentials, or logs.
 - Optional `redirect_uri` and `registered_redirect_uris`: compare the expected callback against your registration's HTTPS callback list.
 
-Run `python preflight.py private-input.json --strict` to fail on warnings as well. Exit codes: 0 = configured checks passed, 1 = findings met the failure threshold, 2 = unreadable/malformed/oversized input or invalid CLI usage. JSON output uses fixed finding codes/messages and does not echo submitted metadata values.
+Run `python preflight.py private-input.json --strict` to fail on warnings as well, or add `--format text` for a human-readable report. Exit codes: 0 = configured checks passed, 1 = findings met the failure threshold, 2 = unreadable/malformed/oversized input or invalid CLI usage. JSON output uses fixed finding codes/messages and does not echo submitted metadata values.
+
+## Evidence: configuration passing is not OAuth passing
+
+The JSON report preserves its original `status` and `findings` fields and exit codes. New additive `evidence` and `recommendations` fields make the limits explicit. The original lowercase `status: pass` means only that configured checks did not fail under the selected threshold; it does **not** mean OAuth succeeded. Evidence uses uppercase `PASS`, `FAIL`, or `UNVERIFIED` and a fixed `reason`.
+
+- `metadata`: supplied metadata checks, not an authenticated request or network verification.
+- `resource_scope_advertisement` / `authorization_server_scope_advertisement`: comparisons with the advertised scope lists. Absent lists and gaps are unverified, not proof of denial.
+- `requested_scopes` / `granted_scopes`: independent comparisons with the intended required scopes. Missing means UNVERIFIED; an explicit empty list fails if any scope is required. A nonempty list missing a required scope also fails. Without specified required scopes, a present list alone is UNVERIFIED. Never provide a partial observation as if it were complete; omit it when actual scope coverage is unknown.
+- `http_observation`: optional diagnostic of a reported HTTP response, not a live test.
+- `oauth_end_to_end`: always UNVERIFIED because neither offline checking nor metadata discovery completes OAuth or checks tool access.
+
+For CI, keep the existing exit threshold for linting, then check the individual evidence field your application needs. For example, require `evidence.granted_scopes.status == "PASS"` only when independent, complete grant observation is part of your test. Informational UNVERIFIED states do not alter the exit code, even under `--strict`. Fixed remediation text is included for relevant findings without echoing identifiers or scope names.
+
+## Diagnose a reported 401 or 403 offline
+
+Optional `http_observation` accepts only a manually reduced, synthetic or redacted observation. **Do not paste raw WWW-Authenticate headers, Authorization headers, tokens, request URLs, token responses, error descriptions or logs.** The checker does not parse, fetch, decode, refresh, validate or replay a token. Here is a synthetic example to add to the existing valid JSON configuration:
+
+```json
+{
+  "http_observation": {
+    "status": 401,
+    "authorization_sent": true,
+    "www_authenticate": {
+      "bearer": true,
+      "error": "invalid_token",
+      "resource_metadata_present": true
+    },
+    "token_expired": true,
+    "refresh_available": false
+  }
+}
+```
+
+Only `status` (integer HTTP status 100–599) is required. The other fields can be omitted when unknown. `authorization_sent`, `token_expired`, and `refresh_available` are booleans representing independently observed facts, not guesses. Optional `refresh_outcome` is `not_attempted`, `succeeded` or `failed`. The nested challenge accepts `bearer` and `resource_metadata_present` booleans, plus `error` (`invalid_request`, `invalid_token`, `insufficient_scope`, or `other` for an unrecognized value); a recognized Bearer error requires `bearer: true`. Do not include the metadata URL itself. A false pointer flag is not automatically a failure: the well-known fallback can be valid. An unknown challenge is not automatically a missing challenge.
+
+The example reports a rejected authenticated request, a reported `invalid_token` error, and reported expiry without refresh. It recommends reconnecting explicitly and inspecting refresh support. `invalid_token` alone is **not** proof of expiry. A 401 on an intentionally unauthenticated request with a bare Bearer challenge can pass that narrow challenge check; a 401 after authorization was sent fails. A reported 403 with `insufficient_scope` identifies an access gap; a generic 403 does not prove a scope gap. A 200 never establishes end-to-end OAuth success. Invalid observation shapes are errors, with fixed text that never echoes input values. These fields must refer to the same response and its recovery context. Contradictory observations (for example, authorization not sent but token expiry or a completed refresh outcome reported, or refresh unavailable yet attempted) are rejected with HTTP_OBSERVATION_CONFLICT rather than diagnosing a particular failure or passing a challenge. Omit uncertain observations; do not infer them. Use the ordinary offline CLI for this diagnostic; no network is needed.
+
+References for these distinctions: [RFC 6750 Section 3](https://www.rfc-editor.org/rfc/rfc6750.html#section-3), [RFC 6749 Section 6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6), and [MCP authorization / discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery).
 
 ## Optional live metadata collection (local use only)
 
-The offline checker and GitHub Action remain offline and unchanged. If you administer an MCP service and have permission to retrieve public metadata **at both the resource and issuer domains**, use the separate collector:
+The offline checker and GitHub Action remain offline. If you administer an MCP service and have permission to retrieve public metadata **at both the resource and issuer domains**, use the separate collector:
 
 ```sh
 python discover.py --resource https://resource.example/public/mcp --issuer https://auth.example/tenant --authorized
@@ -88,7 +130,7 @@ Optional flags: repeat `--required-scope journal:edit` for expected scope names;
 
 Output includes fixed path labels and status observations, not fetched URL values, document content, headers or response bodies. Exit 0 = observed metadata checks passed, 1 = a metadata finding (or strict warning) failed the check, 2 = discovery could not be completed, including input validation, missing metadata, rejected redirects, transport failure or timeout. `METADATA_NOT_FOUND` is not proof that authorization is unsupported; a service may publish the URL only in a challenge. `RESOURCE_MISMATCH`, `ISSUER_NOT_ADVERTISED` and `ISSUER_MISMATCH` mean identifiers did not agree. `TOTAL_TIMEOUT` means the 24-second process watchdog elapsed. Other fixed discovery codes distinguish URL/DNS safety, response format/size, authorization and transport failures.
 
-Security boundaries: intended only as a local command on services for which you are authorized, not a network-facing or multi-tenant scanning service. No credentials, cookies, proxy use, authorization flows, token handling, POST, client registration, callbacks, endpoint probing or redirect following. The collector accepts ASCII HTTPS DNS hostnames on port 443, simple paths, no literal IPs, query, fragment, userinfo, encoded path or dot segments. Each metadata request rejects non-global/special-address and mixed DNS answers, pins its connection to a checked public address, verifies TLS for the original hostname, uses a 4-second socket timeout, reads at most 1,000,001 bytes, and has an overall 24-second worker watchdog. It does not validate routing inside TLS or all network boundaries; use normal egress restrictions. It intentionally refuses unsupported URLs, HTTP redirects, non-JSON responses and compression. Use the offline option when this limited profile cannot retrieve your metadata.
+Security boundaries: intended only as a local command on services for which you are authorized, not a network-facing or multi-tenant scanning service. No credentials, cookies, proxy use, authorization flows, token handling, POST, client registration, callbacks, endpoint probing or redirect following. The collector accepts ASCII HTTPS DNS hostnames on port 443, simple paths, no literal IPs, query, fragment, userinfo, encoded path or dot segments. Each metadata request rejects non-global/special-address and mixed DNS answers, pins its connection to a checked public address, verifies TLS for the original hostname, uses a 4-second socket timeout, reads at most 1,000,001 bytes, and has an overall 24-second worker watchdog. It does not validate routing inside TLS or all network boundaries; use normal egress restrictions. It intentionally refuses unsupported URLs, HTTP redirects, non-JSON responses and compression. Discovery output also labels the grant and end-to-end OAuth evidence UNVERIFIED. Use the offline option when this limited profile cannot retrieve your metadata.
 
 A PASS is not evidence of OAuth completion, authorization to tools, callback correctness, granted scope, browser behavior, security, or a working connection. No real service was targeted by the regression tests.
 

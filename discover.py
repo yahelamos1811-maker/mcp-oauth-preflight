@@ -17,9 +17,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
-    from .preflight import MAX_BYTES, check, scope_list, unique_object
+    from .preflight import MAX_BYTES, check, report, scope_list, unique_object
 else:
-    from preflight import MAX_BYTES, check, scope_list, unique_object
+    from preflight import MAX_BYTES, check, report, scope_list, unique_object
 
 IO_TIMEOUT = 4
 TOTAL_TIMEOUT = 24
@@ -178,10 +178,14 @@ def issuer_candidates(issuer):
     return candidates
 
 
-def result(status, code=None, *, attempts=None, findings=None):
+def result(status, code=None, *, attempts=None, findings=None, config=None):
     if code:
         findings = [{"level": "error", "code": code, "message": "Discovery stopped; see the documented code."}]
-    return {"status": status, "attempts": attempts or [], "findings": findings or []}
+    data = report(config, findings or [], metadata_complete=config is not None)
+    data.update({"status": status, "attempts": attempts or []})
+    if status == "discovery_incomplete":
+        data["evidence"]["metadata"] = {"status": "UNVERIFIED", "reason": "DISCOVERY_INCOMPLETE"}
+    return data
 
 
 def collect(resource, issuer, *, resource_metadata_url=None, required_scopes=None,
@@ -224,15 +228,16 @@ def collect(resource, issuer, *, resource_metadata_url=None, required_scopes=Non
         asm = first(issuer_candidates(issuer))
         if asm.get("issuer") != issuer:
             return 1, result("fail", "ISSUER_MISMATCH", attempts=attempts)
-        findings = check({
+        config = {
             "resource": resource, "issuer": issuer,
             "protected_resource_metadata": prm,
             "authorization_server_metadata": asm,
             "required_scopes": required_scopes or [],
             "registration_mode": registration_mode,
-        })
+        }
+        findings = check(config)
         failed = any(f["level"] == "error" or strict for f in findings)
-        return int(failed), result("fail" if failed else "pass", attempts=attempts, findings=findings)
+        return int(failed), result("fail" if failed else "pass", attempts=attempts, findings=findings, config=config)
     except DiscoveryError as exc:
         return 2, result("discovery_incomplete", str(exc), attempts=attempts)
 
