@@ -1,0 +1,7 @@
+Release commit: 1248b8765cdcceb67eb3740e1727b37a7a88ebce
+Action and checker verified against released Git blob IDs before execution.
+Separate consumer workspace and action source directories; local bash invocation only.
+No live GitHub runner, external services, credentials or token input used.
+mcp-preflight-positive.json: exit 0; binding=PASS (SUPPLIED_RESOURCE_BINDING_AGREES_ONLY); oauth_end_to_end=UNVERIFIED
+mcp-preflight-negative.json: exit 1; binding=FAIL (AUDIENCE_RESOURCE_MISMATCH); oauth_end_to_end=UNVERIFIED
+Both expected outcomes verified using the actual released composite action shell block.
