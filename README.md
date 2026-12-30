@@ -88,6 +88,41 @@ The JSON report preserves its original `status` and `findings` fields and exit c
 
 For CI, keep the existing exit threshold for linting, then check the individual evidence field your application needs. For example, require `evidence.granted_scopes.status == "PASS"` only when independent, complete grant observation is part of your test. Informational UNVERIFIED states do not alter the exit code, even under `--strict`. Fixed remediation text is included for relevant findings without echoing identifiers or scope names.
 
+## Diagnose callback and resource binding offline
+
+`REDIRECT_MISMATCH` still requires character-for-character equality with a
+registered URI. Its fixed `subtype` is `TRAILING_SLASH`, `HTTP_HTTPS`, or
+`OTHER` (including ambiguous lists). The subtype is diagnostic only: it
+never normalizes callbacks, relaxes HTTPS policy, or echoes either callback.
+
+For a separate optional check, add the following synthetic observation to
+the valid example:
+
+```json
+{"resource_binding_observation": {
+  "expected_resource": "r1", "requested_resource": "r1", "audiences": ["r1"]
+}}
+```
+
+Use only aliases `r1` through `r99`. Independently identify the intended
+resource, the resource from the actual request, and the complete separately
+observed accepted audience identifiers for the same flow, then map exactly
+equal identifiers to the same alias and different ones to different aliases.
+Keep the alias mapping local. Never enter actual identifiers, credentials,
+tokens, raw requests or logs; do not infer any fields from discovery or HTTP
+status. If complete audiences are unknown, omit that field rather than
+submitting an empty list; empty denotes an observed absence of audiences.
+
+`evidence.resource_binding` reports PASS only when both the requested
+resource and the supplied complete audience list agree with the intended
+resource (membership, not sole audience). A known disagreement or malformed
+observation is FAIL; otherwise incomplete or absent evidence is UNVERIFIED.
+PASS is only agreement among the supplied observations, not validation of
+any token, server policy, grant, scope, or authorization. No token parsing
+or network operation is performed; end-to-end OAuth remains UNVERIFIED.
+Try `python preflight.py examples/demo-resource-binding.json` for the
+synthetic case.
+
 ## Diagnose a reported 401 or 403 offline
 
 Optional `http_observation` accepts only a manually reduced, synthetic or redacted observation. **Do not paste raw WWW-Authenticate headers, Authorization headers, tokens, request URLs, token responses, error descriptions or logs.** The checker does not parse, fetch, decode, refresh, validate or replay a token. Here is a synthetic example to add to the existing valid JSON configuration:

@@ -1,6 +1,7 @@
 """Offline checks of explicitly supplied MCP OAuth discovery metadata."""
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -158,13 +159,72 @@ def evidence_state(status, reason):
     return {"status": status, "reason": reason}
 
 
+def redirect_mismatch_subtype(redirect, registered):
+    """Classify a rejected exact comparison; never alter match policy."""
+    if not isinstance(redirect, str) or not strings(registered):
+        return "OTHER"
+
+    def scheme_pair(left, right):
+        return (left.startswith("http://") and "https://" + left[7:] == right
+                and https_url(right))
+
+    def slash_pair(left, right):
+        # Compare the raw strings, keeping the query byte-for-byte.
+        path, separator, query = left.partition("?")
+        return (not path.endswith("/") and path + "/" + separator + query == right
+                and https_url(left) and https_url(right))
+
+    matches = set()
+    for candidate in registered:
+        if scheme_pair(redirect, candidate) or scheme_pair(candidate, redirect):
+            matches.add("HTTP_HTTPS")
+        if slash_pair(redirect, candidate) or slash_pair(candidate, redirect):
+            matches.add("TRAILING_SLASH")
+    return next(iter(matches)) if len(matches) == 1 else "OTHER"
+
+
+BINDING_MESSAGES = {
+    "BINDING_OBSERVATION_INVALID": "Use only the documented redacted resource aliases and a complete audience list.",
+    "REQUEST_RESOURCE_MISMATCH": "The supplied request resource differs from the intended resource.",
+    "AUDIENCE_RESOURCE_MISMATCH": "The complete supplied audience list excludes the intended resource.",
+}
+
+
+def resource_binding(config):
+    field = "resource_binding_observation"
+    if field not in config:
+        return evidence_state("UNVERIFIED", "BINDING_OBSERVATION_MISSING")
+    obs = config[field]
+    allowed = {"expected_resource", "requested_resource", "audiences"}
+
+    def alias(value):
+        return isinstance(value, str) and re.fullmatch(r"r[1-9][0-9]?", value) is not None
+
+    if (not isinstance(obs, dict) or obs.keys() - allowed
+            or any(key in obs and not alias(obs[key])
+                   for key in ("expected_resource", "requested_resource"))
+            or ("audiences" in obs and (not isinstance(obs["audiences"], list)
+                or len(obs["audiences"]) > 99 or not all(map(alias, obs["audiences"]))))):
+        return evidence_state("FAIL", "BINDING_OBSERVATION_INVALID")
+
+    expected = obs.get("expected_resource")
+    if expected is not None:
+        if "requested_resource" in obs and obs["requested_resource"] != expected:
+            return evidence_state("FAIL", "REQUEST_RESOURCE_MISMATCH")
+        if "audiences" in obs and expected not in obs["audiences"]:
+            return evidence_state("FAIL", "AUDIENCE_RESOURCE_MISMATCH")
+    if obs.keys() != allowed:
+        return evidence_state("UNVERIFIED", "BINDING_OBSERVATION_INCOMPLETE")
+    return evidence_state("PASS", "SUPPLIED_RESOURCE_BINDING_AGREES_ONLY")
+
+
 def report(config, findings, *, strict=False, metadata_complete=True):
     """Add evidence without changing the legacy status/findings contract."""
     config = config if isinstance(config, dict) else {}
     scope_codes = {"SCOPE_INPUT", "REQUEST_SCOPE_FORMAT", "GRANT_SCOPE_FORMAT",
                    "REQUEST_SCOPE_GAP", "GRANT_SCOPE_GAP", "GRANT_SCOPE_REDUCED", "GRANT_SCOPE_EXTRA"}
     runtime_codes = {f["code"] for f in http_findings(config["http_observation"])} if "http_observation" in config else set()
-    metadata_error = any(f["level"] == "error" and f["code"] not in scope_codes | runtime_codes
+    metadata_error = any(f["level"] == "error" and f["code"] not in scope_codes | runtime_codes | BINDING_MESSAGES.keys()
                          for f in findings)
     metadata = evidence_state("FAIL", "METADATA_CHECK_FAILED") if metadata_error else (
         evidence_state("PASS", "SUPPLIED_METADATA_CHECKED") if metadata_complete else
@@ -231,6 +291,7 @@ def report(config, findings, *, strict=False, metadata_complete=True):
             "requested_scopes": scopes("requested_scopes", "REQUEST"),
             "granted_scopes": scopes("granted_scopes", "GRANT"),
             "http_observation": runtime,
+            "resource_binding": resource_binding(config),
             "oauth_end_to_end": evidence_state("UNVERIFIED", "NO_OAUTH_FLOW_OR_TOOL_ACCESS_TEST_PERFORMED"),
         },
         "recommendations": recommendations,
@@ -245,7 +306,8 @@ def print_report(data, output_format):
     for name, state in data.get("evidence", {}).items():
         print(f"{name}: {state['status']} ({state['reason']})")
     for finding in data["findings"]:
-        print(f"{finding.get('level', 'error').upper()} {finding['code']}: {finding['message']}")
+        subtype = f" ({finding['subtype']})" if "subtype" in finding else ""
+        print(f"{finding.get('level', 'error').upper()} {finding['code']}{subtype}: {finding['message']}")
     for item in data.get("recommendations", []):
         print(f"Next step [{item['code']}]: {item['action']}")
 
@@ -265,6 +327,9 @@ def check(config):
         return findings
     if "http_observation" in config:
         findings.extend(http_findings(config["http_observation"]))
+    binding = resource_binding(config)
+    if binding["status"] == "FAIL":
+        require(False, binding["reason"], BINDING_MESSAGES[binding["reason"]])
     resource = config.get("resource")
     issuer = config.get("issuer")
     prm = config.get("protected_resource_metadata")
@@ -337,13 +402,15 @@ def check(config):
         require(https_url(redirect), "REDIRECT_URL", "This HTTPS-only profile requires a valid HTTPS callback URI.")
         require(strings(registered) and all(https_url(x) for x in registered),
                 "REDIRECT_LIST", "Registered callback list must contain HTTPS URLs.")
-        require(strings(registered) and redirect in registered, "REDIRECT_MISMATCH", "Callback must match a registered URI exactly.")
+        if not (strings(registered) and redirect in registered):
+            require(False, "REDIRECT_MISMATCH", "Callback must match a registered URI exactly.")
+            findings[-1]["subtype"] = redirect_mismatch_subtype(redirect, registered)
     return findings
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", help="Path to JSON with public metadata and optional redacted scope/HTTP observations; no credentials or raw headers")
+    parser.add_argument("config", help="Path to JSON with public metadata and optional redacted scope/HTTP/resource binding observations; no credentials or raw headers")
     parser.add_argument("--strict", action="store_true", help="Fail on warnings too")
     parser.add_argument("--format", choices=("json", "text"), default="json", help="Report format; JSON is the default")
     args = parser.parse_args(argv)
