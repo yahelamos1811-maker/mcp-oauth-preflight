@@ -4,14 +4,14 @@ A tiny offline, zero-dependency Python checker for HTTPS-based remote Model Cont
 
 ## Install the versioned command-line tools
 
-Python 3.10+ is required. Install a tagged GitHub release into your own virtual environment (Git and a Python build environment are needed for this source-install route). The following command installs version 0.1.1 once its tag is published:
+Python 3.10+ is required. Install a tagged GitHub release into your own virtual environment (Git and a Python build environment are needed for this source-install route). The following command installs version 0.1.2 once its tag is published:
 
 ```sh
-python -m pip install "git+https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git@v0.1.1"
+python -m pip install "git+https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git@v0.1.2"
 mcp-oauth-preflight-demo
 ```
 
-Version `0.1.1` uses no runtime dependencies. The source installation may download Python build tools, but running the offline commands requires no network access. A built wheel can also be installed locally with `python -m pip install --no-index --no-deps ./mcp_oauth_preflight-0.1.1-py3-none-any.whl`. The package is not advertised as published on PyPI; do not use a bare package-index name to install it.
+Version `0.1.2` uses no runtime dependencies. The source installation may download Python build tools, but running the offline commands requires no network access. A built wheel can also be installed locally with `python -m pip install --no-index --no-deps ./mcp_oauth_preflight-0.1.2-py3-none-any.whl`. The package is not advertised as published on PyPI; do not use a bare package-index name to install it.
 
 Installed commands:
 
@@ -25,7 +25,7 @@ To build and verify a wheel without fetching dependencies when compatible setupt
 
 ```sh
 python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
-python tests/verify_wheel.py dist/mcp_oauth_preflight-0.1.1-py3-none-any.whl
+python tests/verify_wheel.py dist/mcp_oauth_preflight-0.1.2-py3-none-any.whl
 ```
 
 ## Try the tool in 30 seconds
@@ -87,6 +87,45 @@ The JSON report preserves its original `status` and `findings` fields and exit c
 - `oauth_end_to_end`: always UNVERIFIED because neither offline checking nor metadata discovery completes OAuth or checks tool access.
 
 For CI, keep the existing exit threshold for linting, then check the individual evidence field your application needs. For example, require `evidence.granted_scopes.status == "PASS"` only when independent, complete grant observation is part of your test. Informational UNVERIFIED states do not alter the exit code, even under `--strict`. Fixed remediation text is included for relevant findings without echoing identifiers or scope names.
+
+## Diagnose callback and resource binding offline
+
+A callback is accepted only on character-for-character equality with a
+registered URI, subject to the HTTPS-only policy. `REDIRECT_MISMATCH` marks
+a failed exact comparison. Its fixed `subtype` is `TRAILING_SLASH`, `HTTP_HTTPS`, or
+`OTHER` (including ambiguous lists). The subtype is diagnostic only: it
+never normalizes callbacks, relaxes HTTPS policy, or echoes either callback.
+
+For a separate optional check, add the following synthetic observation to
+the valid example:
+
+```json
+{"resource_binding_observation": {
+  "expected_resource": "r1", "requested_resource": "r1", "audiences": ["r1"]
+}}
+```
+
+Use only aliases `r1` through `r99`. Independently identify the intended
+resource, the resource from the observed request, and the complete independently
+observed audience identifiers (aud) for the same synthetic or redacted
+issuance/flow, not the server's configured audience allowlist. Then map exactly
+equal identifiers to the same alias and different ones to different aliases.
+Keep the alias mapping local. Never enter actual identifiers, credentials,
+tokens, raw requests or logs; do not infer any fields from discovery or HTTP
+status. If complete audiences are unknown, omit that field rather than
+submitting an empty list; empty denotes an observed absence of audiences.
+
+`evidence.resource_binding` reports PASS only when both the requested
+resource and the supplied complete audience list agree with the intended
+resource (membership, not sole audience). A known disagreement with the
+intended resource or malformed observation is FAIL; otherwise incomplete or
+absent evidence is UNVERIFIED. If the intended resource is unknown, valid
+request and audience observations remain UNVERIFIED even if they differ.
+PASS is only agreement among the supplied observations, not validation of
+any token, server policy, grant, scope, or authorization. No token parsing
+or network operation is performed; end-to-end OAuth remains UNVERIFIED.
+Try `python preflight.py examples/demo-resource-binding.json` for the
+synthetic case.
 
 ## Diagnose a reported 401 or 403 offline
 
