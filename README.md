@@ -4,14 +4,14 @@ A tiny offline, zero-dependency Python checker for HTTPS-based remote Model Cont
 
 ## Install the versioned command-line tools
 
-Python 3.10+ is required. Install a tagged GitHub release into your own virtual environment (Git and a Python build environment are needed for this source-install route). The following command installs version 0.1.1 once its tag is published:
+Python 3.10+ is required. Install a tagged GitHub release into your own virtual environment (Git and a Python build environment are needed for this source-install route). The following command installs version 0.1.2 once its tag is published:
 
 ```sh
-python -m pip install "git+https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git@v0.1.1"
+python -m pip install "git+https://github.com/yahelamos1811-maker/mcp-oauth-preflight.git@v0.1.2"
 mcp-oauth-preflight-demo
 ```
 
-Version `0.1.1` uses no runtime dependencies. The source installation may download Python build tools, but running the offline commands requires no network access. A built wheel can also be installed locally with `python -m pip install --no-index --no-deps ./mcp_oauth_preflight-0.1.1-py3-none-any.whl`. The package is not advertised as published on PyPI; do not use a bare package-index name to install it.
+Version `0.1.2` uses no runtime dependencies. The source installation may download Python build tools, but running the offline commands requires no network access. A built wheel can also be installed locally with `python -m pip install --no-index --no-deps ./mcp_oauth_preflight-0.1.2-py3-none-any.whl`. The package is not advertised as published on PyPI; do not use a bare package-index name to install it.
 
 Installed commands:
 
@@ -25,7 +25,7 @@ To build and verify a wheel without fetching dependencies when compatible setupt
 
 ```sh
 python -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist .
-python tests/verify_wheel.py dist/mcp_oauth_preflight-0.1.1-py3-none-any.whl
+python tests/verify_wheel.py dist/mcp_oauth_preflight-0.1.2-py3-none-any.whl
 ```
 
 ## Try the tool in 30 seconds
