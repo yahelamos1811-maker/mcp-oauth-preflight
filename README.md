@@ -197,10 +197,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: yahelamos1811-maker/mcp-oauth-preflight@5bd8a83610c51512af8add996cd76cb4f595ad7e
+      - uses: yahelamos1811-maker/mcp-oauth-preflight@1248b8765cdcceb67eb3740e1727b37a7a88ebce
         with:
           config: mcp-preflight.json
 ```
+
+For a copyable **consumer CI example** with matching and deliberately mismatched resource audiences, see [examples/consumer-ci](examples/consumer-ci/README.md). The example uses the released action commit and documents the expected outcomes; the local verifier runs the actual composite action shell step from a separate consumer directory. It does not test a live OAuth connection.
 
 Use `examples/valid.json` as the schema. The action propagates the checker's exact exit status; a failing finding blocks that job. Our own [workflow](.github/workflows/preflight.yml) also runs the regression tests and confirms that the intentionally broken fixture fails. A green check validates only the supplied configuration and observed scopes, not real OAuth behavior or server authorization.
 
