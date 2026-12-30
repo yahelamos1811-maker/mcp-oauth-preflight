@@ -11,7 +11,7 @@ import venv
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 
 
 def require(condition, message):
@@ -32,6 +32,7 @@ def main():
             "mcp_oauth_preflight/preflight.py",
             "mcp_oauth_preflight/examples/valid.json",
             "mcp_oauth_preflight/examples/demo-mismatch.json",
+            "mcp_oauth_preflight/examples/demo-resource-binding.json",
             "mcp_oauth_preflight/examples/demo-scope-migration.json",
         }
         names = set(archive.namelist())
@@ -79,7 +80,8 @@ def main():
         print("Fresh venv installation and namespace: PASS")
 
         for file, expected_code in (("valid.json", 0), ("demo-mismatch.json", 1),
-                                    ("demo-scope-migration.json", 1), ("nonexistent.json", 2)):
+                                    ("demo-scope-migration.json", 1), ("demo-resource-binding.json", 0),
+                                    ("nonexistent.json", 2)):
             path = ROOT / "examples" / file
             installed = run([cli("mcp-oauth-preflight"), path])
             source = run([sys.executable, str(ROOT / "preflight.py"), path])
