@@ -1,0 +1,27 @@
+# Example only: copy this file into .github/workflows/ in your own repository.
+name: MCP OAuth preflight example
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Matching resource and audience
+        uses: yahelamos1811-maker/mcp-oauth-preflight@1248b8765cdcceb67eb3740e1727b37a7a88ebce
+        with:
+          config: mcp-preflight-positive.json
+      - name: Intentionally mismatched audience
+        id: negative
+        continue-on-error: true
+        uses: yahelamos1811-maker/mcp-oauth-preflight@1248b8765cdcceb67eb3740e1727b37a7a88ebce
+        with:
+          config: mcp-preflight-negative.json
+      - name: Require intentional rejection
+        if: ${{ steps.negative.outcome != 'failure' }}
+        run: exit 1
