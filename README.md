@@ -90,8 +90,9 @@ For CI, keep the existing exit threshold for linting, then check the individual 
 
 ## Diagnose callback and resource binding offline
 
-`REDIRECT_MISMATCH` still requires character-for-character equality with a
-registered URI. Its fixed `subtype` is `TRAILING_SLASH`, `HTTP_HTTPS`, or
+A callback is accepted only on character-for-character equality with a
+registered URI, subject to the HTTPS-only policy. `REDIRECT_MISMATCH` marks
+a failed exact comparison. Its fixed `subtype` is `TRAILING_SLASH`, `HTTP_HTTPS`, or
 `OTHER` (including ambiguous lists). The subtype is diagnostic only: it
 never normalizes callbacks, relaxes HTTPS policy, or echoes either callback.
 
@@ -105,8 +106,9 @@ the valid example:
 ```
 
 Use only aliases `r1` through `r99`. Independently identify the intended
-resource, the resource from the actual request, and the complete separately
-observed accepted audience identifiers for the same flow, then map exactly
+resource, the resource from the observed request, and the complete independently
+observed audience identifiers (aud) for the same synthetic or redacted
+issuance/flow, not the server's configured audience allowlist. Then map exactly
 equal identifiers to the same alias and different ones to different aliases.
 Keep the alias mapping local. Never enter actual identifiers, credentials,
 tokens, raw requests or logs; do not infer any fields from discovery or HTTP
@@ -115,8 +117,10 @@ submitting an empty list; empty denotes an observed absence of audiences.
 
 `evidence.resource_binding` reports PASS only when both the requested
 resource and the supplied complete audience list agree with the intended
-resource (membership, not sole audience). A known disagreement or malformed
-observation is FAIL; otherwise incomplete or absent evidence is UNVERIFIED.
+resource (membership, not sole audience). A known disagreement with the
+intended resource or malformed observation is FAIL; otherwise incomplete or
+absent evidence is UNVERIFIED. If the intended resource is unknown, valid
+request and audience observations remain UNVERIFIED even if they differ.
 PASS is only agreement among the supplied observations, not validation of
 any token, server policy, grant, scope, or authorization. No token parsing
 or network operation is performed; end-to-end OAuth remains UNVERIFIED.
