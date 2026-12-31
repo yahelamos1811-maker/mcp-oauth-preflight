@@ -218,6 +218,70 @@ def resource_binding(config):
     return evidence_state("PASS", "SUPPLIED_RESOURCE_BINDING_AGREES_ONLY")
 
 
+def individual_checks(config, metadata_complete, binding):
+    """Expose narrow outcomes without changing the configured checks or exit codes."""
+    unchecked = evidence_state("UNVERIFIED", "METADATA_NOT_FULLY_CHECKED")
+    have_metadata = metadata_complete and all(isinstance(config.get(k), dict)
+        for k in ("protected_resource_metadata", "authorization_server_metadata"))
+    if not have_metadata:
+        pkce = redirect = unchecked
+    else:
+        asm = config["authorization_server_metadata"]
+        if "code_challenge_methods_supported" not in asm:
+            pkce = evidence_state("UNVERIFIED", "PKCE_ADVERTISEMENT_MISSING")
+        elif not strings(asm["code_challenge_methods_supported"]):
+            pkce = evidence_state("FAIL", "PKCE_ADVERTISEMENT_INVALID")
+        elif "S256" not in asm["code_challenge_methods_supported"]:
+            pkce = evidence_state("FAIL", "PKCE_S256_NOT_ADVERTISED")
+        else:
+            pkce = evidence_state("PASS", "PKCE_S256_ADVERTISED_ONLY")
+
+        if "redirect_uri" not in config and "registered_redirect_uris" not in config:
+            redirect = evidence_state("UNVERIFIED", "REDIRECT_OBSERVATION_MISSING")
+        elif "redirect_uri" in config and not https_url(config["redirect_uri"]):
+            redirect = evidence_state("FAIL", "REDIRECT_URL")
+        elif "registered_redirect_uris" in config and (
+                not strings(config["registered_redirect_uris"]) or not all(
+                    https_url(x) for x in config["registered_redirect_uris"])):
+            redirect = evidence_state("FAIL", "REDIRECT_LIST")
+        elif "redirect_uri" not in config or "registered_redirect_uris" not in config:
+            redirect = evidence_state("UNVERIFIED", "REDIRECT_OBSERVATION_INCOMPLETE")
+        elif config["redirect_uri"] not in config["registered_redirect_uris"]:
+            redirect = evidence_state("FAIL", "REDIRECT_MISMATCH")
+        else:
+            redirect = evidence_state("PASS", "SUPPLIED_REDIRECT_MATCH_ONLY")
+
+    # Reject any malformed binding observation as a whole; never present its
+    # apparently well-formed subset as reliable evidence. Otherwise the request
+    # and complete audience-list comparison are independent.
+    if binding["reason"] == "BINDING_OBSERVATION_INVALID":
+        request = audience = evidence_state("UNVERIFIED", "BINDING_OBSERVATION_INVALID")
+    else:
+        obs = config.get("resource_binding_observation", {})
+        expected = obs.get("expected_resource")
+        if expected is None:
+            request = audience = evidence_state("UNVERIFIED", "EXPECTED_RESOURCE_MISSING")
+        else:
+            if "requested_resource" not in obs:
+                request = evidence_state("UNVERIFIED", "REQUEST_RESOURCE_OBSERVATION_MISSING")
+            elif obs["requested_resource"] != expected:
+                request = evidence_state("FAIL", "REQUEST_RESOURCE_MISMATCH")
+            else:
+                request = evidence_state("PASS", "SUPPLIED_REQUEST_RESOURCE_MATCH_ONLY")
+            if "audiences" not in obs:
+                audience = evidence_state("UNVERIFIED", "AUDIENCE_OBSERVATION_MISSING")
+            elif expected not in obs["audiences"]:
+                audience = evidence_state("FAIL", "AUDIENCE_RESOURCE_MISMATCH")
+            else:
+                audience = evidence_state("PASS", "SUPPLIED_AUDIENCE_INCLUDES_RESOURCE_ONLY")
+    return {
+        "pkce_s256_advertisement": pkce,
+        "redirect_registration": redirect,
+        "request_resource_binding": request,
+        "audience_resource_binding": audience,
+    }
+
+
 def report(config, findings, *, strict=False, metadata_complete=True):
     """Add evidence without changing the legacy status/findings contract."""
     config = config if isinstance(config, dict) else {}
@@ -282,6 +346,7 @@ def report(config, findings, *, strict=False, metadata_complete=True):
         recommendations.append({"code": "HTTP_UNVERIFIED",
             "action": "Confirm the context of the reported HTTP response in an authorized read-only test."})
     blocked = any(f["level"] == "error" or strict for f in findings)
+    binding = resource_binding(config)
     return {
         "status": "fail" if blocked else "pass", "findings": findings,
         "evidence": {
@@ -291,7 +356,8 @@ def report(config, findings, *, strict=False, metadata_complete=True):
             "requested_scopes": scopes("requested_scopes", "REQUEST"),
             "granted_scopes": scopes("granted_scopes", "GRANT"),
             "http_observation": runtime,
-            "resource_binding": resource_binding(config),
+            "resource_binding": binding,
+            **individual_checks(config, metadata_complete, binding),
             "oauth_end_to_end": evidence_state("UNVERIFIED", "NO_OAUTH_FLOW_OR_TOOL_ACCESS_TEST_PERFORMED"),
         },
         "recommendations": recommendations,
