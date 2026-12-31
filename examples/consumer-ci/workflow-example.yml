@@ -25,3 +25,38 @@ jobs:
       - name: Require intentional rejection
         if: ${{ steps.negative.outcome != 'failure' }}
         run: exit 1
+      - name: Incomplete audience is not a lint failure
+        uses: yahelamos1811-maker/mcp-oauth-preflight@1248b8765cdcceb67eb3740e1727b37a7a88ebce
+        with:
+          config: mcp-preflight-incomplete.json
+      # The released action propagates the lint exit status but exposes no JSON output.
+      # Obtain the same immutable source for the explicit consumer policy.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: yahelamos1811-maker/mcp-oauth-preflight
+          ref: 1248b8765cdcceb67eb3740e1727b37a7a88ebce
+          path: .preflight-release
+          persist-credentials: false
+      - name: Require explicit resource binding evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python .preflight-release/preflight.py mcp-preflight-positive.json --strict | python require_resource_binding.py
+      - name: Prove missing evidence is rejected despite clean lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          python .preflight-release/preflight.py mcp-preflight-incomplete.json --strict > "$RUNNER_TEMP/mcp-incomplete.json"
+          rc=0
+          python require_resource_binding.py < "$RUNNER_TEMP/mcp-incomplete.json" || rc=$?
+          test "$rc" -eq 1
+      - name: Prove mismatched evidence is rejected
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          python .preflight-release/preflight.py mcp-preflight-negative.json --strict > "$RUNNER_TEMP/mcp-negative.json" || rc=$?
+          test "$rc" -eq 1
+          rc=0
+          python require_resource_binding.py < "$RUNNER_TEMP/mcp-negative.json" || rc=$?
+          test "$rc" -eq 1
