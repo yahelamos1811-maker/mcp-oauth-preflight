@@ -205,7 +205,7 @@ jobs:
           config: mcp-preflight.json
 ```
 
-For a copyable **consumer CI example** with matching and deliberately mismatched resource audiences, see [examples/consumer-ci](examples/consumer-ci/README.md). The example uses the released action commit and documents the expected outcomes; the local verifier runs the actual composite action shell step from a separate consumer directory. It does not test a live OAuth connection.
+For a copyable **consumer CI example** with matching, deliberately mismatched and missing resource audiences, see [examples/consumer-ci](examples/consumer-ci/README.md). The release-pinned example shows how a consumer can require `evidence.resource_binding.status == "PASS"` in addition to the lint exit code, so incomplete evidence cannot silently pass that stricter policy. The local verifier checks the actual composite action shell step from a separate consumer directory and exercises the explicit gate. It does not test a live OAuth connection.
 
 Use `examples/valid.json` as the schema. The action propagates the checker's exact exit status; a failing finding blocks that job. Our own [workflow](.github/workflows/preflight.yml) also runs the regression tests and confirms that the intentionally broken fixture fails. A green check validates only the supplied configuration and observed scopes, not real OAuth behavior or server authorization.
 
